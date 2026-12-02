@@ -86,43 +86,61 @@ h2{font-size:14px;color:var(--muted);font-weight:600;margin:34px 0 10px}
 <div id="pin" hidden><form id="fp"><input id="pi" type="password" inputmode="numeric" maxlength="8" autocomplete="off" placeholder="PIN"><button class="btn">OK</button></form></div>
 <div id="nm" hidden><form id="fn"><input id="ni" maxlength="40" placeholder="Como se chama?"><button class="btn">OK</button></form></div>
 <div id="t"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
 <script>
+// ====== CONFIGURAÇÃO (cole aqui os dados do seu projeto Supabase) ======
+const SUPABASE_URL="https://suyuhbtyjryvxwpzjrlb.supabase.co";
+const SUPABASE_KEY="sb_publishable_6CmVr8jI0GefUUKvsWf8ag_tbsItQbF";
+// =======================================================================
 const V={"MdP":{"1":0.73,"2":0.33,"3":1.13,"4":4.7,"5":2.07,"6":3.0,"7":2.5,"8":3.53,"9":2.15,"10":2.62,"11":1.65,"12":1.12,"13":1.2,"14":1.85,"15":1.74,"16":1.97,"17":0.5,"18":2.99,"19":2.36,"20":2.79,"21":2.38,"22":1.07,"23":2.04,"24":2.02,"25":2.09,"26":1.71,"27":2.62,"28":5.08,"29":2.08,"30":2.0,"31":3.3,"32":2.2,"33":2.6,"34":1.0,"35":3.8,"36":0.76},"Pisoes":{"1":1.6,"2":2.77,"3":2.59,"4":3.25,"5":1.66,"6":1.46,"7":2.94,"8":1.59,"9":2.0,"10":1.69,"11":2.23,"12":1.61,"13":2.14,"14":0.8,"15":2.59,"16":0.35,"17":1.97,"18":1.15,"19":3.9,"20":3.13,"21":2.84,"22":2.52,"23":2.62,"24":2.82,"25":1.88,"26":1.87,"27":1.7,"28":0.6,"29":1.2,"30":1.6},"Terras Frias":{"1":2.44,"2":2.55,"3":3.88,"4":3.41,"5":2.24,"6":3.75,"7":4.72,"8":4.57,"9":2.69,"10":0.62,"11":1.6}};
-let tasks=[],cells={},db=null,W=true,user=null,uid=null,myName="",hist=[],pessoas={},hs=0,asked=0;
+let tasks=[],cells={},W=true,hist=[],sb=null,ok=false,tp=0,tt,pend=0,lt;
 const SEC=[];for(const v in V)Object.keys(V[v]).sort((a,b)=>a-b).forEach(n=>SEC.push({id:v+" "+n,v,n,a:V[v][n]}));
-const $=s=>document.querySelector(s),NEXT={"":"p",p:"f",f:""},LS="vinha-v2",LB={p:"Pendente",f:"Feito"};
+const $=s=>document.querySelector(s),NEXT={"":"p",p:"f",f:""},LB={p:"Pendente",f:"Feito"};
 const h=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
 const ha=x=>x.toLocaleString("pt-PT",{maximumFractionDigits:1});
-function toast(m){const t=$("#t");t.textContent=m;t.classList.add("on");setTimeout(()=>t.classList.remove("on"),3200)}
-const err=e=>toast("Erro: "+((e&&(e.code||e.message))||e));
-const key=(t,s)=>t.id+"_"+btoa(unescape(encodeURIComponent(s.id))).replace(/[^A-Za-z0-9]/g,"");
-const val=(t,s)=>{const v=db?((cells[key(t,s)]||{}).v||""):((t.s||{})[s.id]||"");return v=="c"?"p":v};
-function stats(t){let f=0,c=0,p=0;for(const s of SEC){const v=val(t,s);if(v=="f")f+=s.a;else if(v=="c")c+=s.a;else if(v=="p")p+=s.a}const n=f+c+p;return{f,c,p,n,pct:n?f/n:0}}
-function local(){try{localStorage.setItem(LS,JSON.stringify({tasks}))}catch(e){}}
+function toast(m){const t=$("#t");t.textContent=m;t.classList.add("on");setTimeout(()=>t.classList.remove("on"),3500)}
+const err=e=>toast("Erro: "+((e&&(e.message||e.code))||e));
+const nome=()=>{try{return localStorage.getItem("vinha-nome")||""}catch(e){return""}};
+const ck=(t,s)=>t.id+"|"+s.id,val=(t,s)=>cells[ck(t,s)]||"";
+function stats(t){let f=0,p=0;for(const s of SEC){const v=val(t,s);if(v=="f")f+=s.a;else if(v=="p")p+=s.a}const n=f+p;return{f,p,n,pct:n?f/n:0}}
+function setMode(){$("#mode").textContent=!sb?"falta configurar o Supabase":ok?"● sincronizado com a equipa":"sem ligação"}
+async function all(q){let out=[],i=0;for(;;){const{data,error}=await q().range(i,i+999);if(error)throw error;out=out.concat(data);if(data.length<1000)return out;i+=1000}}
+async function load(){
+  if(!sb)return;
+  try{
+    const[t,c]=await Promise.all([all(()=>sb.from("tarefas").select("id,nome,ordem").order("ordem")),all(()=>sb.from("celulas").select("tarefa_id,sector,estado").order("tarefa_id").order("sector"))]);
+    tasks=t.map(x=>({id:x.id,name:x.nome,order:x.ordem}));cells={};c.forEach(x=>cells[x.tarefa_id+"|"+x.sector]=x.estado);
+    ok=true;setMode();render();if(!W)loadHist();
+  }catch(e){ok=false;setMode();err(e)}
+}
+const sched=()=>{clearTimeout(lt);lt=setTimeout(()=>pend?sched():load(),400)};
 async function setCell(t,s,v){
-  const old=val(t,s);
-  if(!db){t.s=t.s||{};if(v)t.s[s.id]=v;else delete t.s[s.id];return local()}
-  const k=key(t,s);
-  try{if(v){cells[k]={t:t.id,sec:s.id,v};await db.doc("cells/"+k).set({t:t.id,sec:s.id,v})}else{delete cells[k];await db.doc("cells/"+k).delete()}if(v=="f"||old=="f")logEv(t,s,v=="f"?"f":"x")}catch(e){err(e)}
+  const old=val(t,s),k=ck(t,s);
+  if(v)cells[k]=v;else delete cells[k];
+  pend++;
+  try{
+    const r=v?await sb.from("celulas").upsert({tarefa_id:t.id,sector:s.id,estado:v}):await sb.from("celulas").delete().eq("tarefa_id",t.id).eq("sector",s.id);
+    if(r.error)throw r.error;
+    if(v=="f"||old=="f"){const r2=await sb.from("historico").insert({tarefa_id:t.id,tarefa_nome:t.name,sector:s.id,utilizador:nome()||"Sem nome",acao:v=="f"?"f":"x"});if(r2.error)throw r2.error}
+  }catch(e){err(e);load()}finally{pend--}
 }
-function logEv(t,s,a){db.doc("historico/h"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)).set({t:t.id,tn:t.name,sec:s.id,u:uid||"",a,at:Date.now()}).catch(err)}
-let ps0={};
-async function renderHist(){
-  const hl=$("#hl");if(!hl)return;
-  const ids=[...new Set(hist.map(x=>x.u).filter(Boolean))];
-  try{if(user&&ids.length)ps0=await user.profiles(ids)}catch(e){}
-  const who=id=>(ps0[id]&&ps0[id].name)||pessoas[id]||"Utilizador";
-  hl.textContent="";
+async function loadHist(){const{data,error}=await sb.from("historico").select("*").order("id",{ascending:false}).limit(50);if(error)return err(error);hist=data;renderHist()}
+function renderHist(){
+  const hl=$("#hl");hl.textContent="";
   if(!hist.length){hl.append(h("div",null,"Ainda sem conclusões registadas."));return}
-  hist.slice(0,50).forEach(x=>{const d=h("div"),f=x.a=="f";
-    d.append(h("b",null,(f?"✓ ":"↩ ")+x.tn+" · "+x.sec.replace(/ (\d+)$/," Sector $1")),h("span",null," — "+(f?"":"anulado por ")+who(x.u)+" · "+new Date(x.at).toLocaleString("pt-PT",{dateStyle:"short",timeStyle:"short"})));hl.append(d)})
+  hist.forEach(x=>{const d=h("div"),f=x.acao=="f";
+    d.append(h("b",null,(f?"✓ ":"↩ ")+x.tarefa_nome+" · "+x.sector.replace(/ (\d+)$/," Sector $1")),h("span",null," — "+(f?"":"anulado por ")+x.utilizador+" · "+new Date(x.em).toLocaleString("pt-PT",{dateStyle:"short",timeStyle:"short"})));hl.append(d)})
 }
-function startHist(){if(!db||hs)return;hs=1;db.collection("historico").orderBy("at","desc").limit(500).onSnapshot(sn=>{hist=sn.docs.map(d=>d.data());renderHist()},err)}
-$("#ex").onclick=async()=>{try{const dl=await window.claude.use("downloads");if(!dl)return toast("Exportar indisponível");
-  const q=x=>'"'+String(x).replace(/"/g,'""')+'"';
-  const rows=[["Data","Hora","Utilizador","Tarefa","Vinha/Sector","Acao"]];
-  hist.forEach(x=>{const d=new Date(x.at),n=(ps0[x.u]&&ps0[x.u].name)||pessoas[x.u]||"Utilizador";rows.push([d.toLocaleDateString("pt-PT"),d.toLocaleTimeString("pt-PT"),n,x.tn,x.sec,x.a=="f"?"Feito":"Anulado"])});
-  await dl.save({filename:"historico-vinha.csv",data:"\ufeff"+rows.map(r=>r.map(q).join(";")).join("\n")})}catch(e){if(e&&e.code!="declined")err(e)}};
+$("#ex").onclick=async()=>{
+  try{
+    const rows=await all(()=>sb.from("historico").select("*").order("id",{ascending:false}));
+    const q=x=>'"'+String(x).replace(/"/g,'""')+'"';
+    const out=[["Data","Hora","Utilizador","Tarefa","Vinha/Sector","Acao"]];
+    rows.forEach(x=>{const d=new Date(x.em);out.push([d.toLocaleDateString("pt-PT"),d.toLocaleTimeString("pt-PT"),x.utilizador,x.tarefa_nome,x.sector,x.acao=="f"?"Feito":"Anulado"])});
+    const blob=new Blob(["\ufeff"+out.map(r=>r.map(q).join(";")).join("\n")],{type:"text/csv;charset=utf-8"});
+    const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="historico-vinha.csv";document.body.append(a);a.click();a.remove();
+  }catch(e){err(e)}
+};
 function render(){
   let F=0,N=0;const g=$("#g");g.textContent="";
   for(const t of tasks){
@@ -135,55 +153,48 @@ function render(){
     [["f",st.f,"feito"],["p",st.p,"pendente"]].forEach(([k,n,l])=>{const s=h("span",null,ha(n)+" ha "+l);s.style.color="var(--"+k+")";cn.append(s)});
     c.append(top,tr,cn);
     for(const vn in V){
-      const all=SEC.filter(s=>s.v==vn),list=W?all.filter(s=>val(t,s)=="p"):all;
+      const every=SEC.filter(s=>s.v==vn),list=W?every.filter(s=>val(t,s)=="p"):every;
       if(!list.length)continue;
-      const row=h("div","vr"),hd=h("div","vh",null),ch=h("div","chips");
+      const row=h("div","vr"),hd=h("div","vh"),ch=h("div","chips");
       hd.append(h("div","vl",vn));
       if(!W){
         const a=h("button","ghost","+ todos"),x=h("button","ghost","limpar");
-        a.onclick=()=>{try{all.forEach(s=>{if(!val(t,s))setCell(t,s,"p")});render()}catch(e){err(e)}};
-        x.onclick=()=>{try{all.forEach(s=>{if(val(t,s))setCell(t,s,"")});render()}catch(e){err(e)}};
+        a.onclick=()=>{every.forEach(s=>{if(!val(t,s))setCell(t,s,"p")});render()};
+        x.onclick=()=>{every.forEach(s=>{if(val(t,s))setCell(t,s,"")});render()};
         hd.append(a,x)}
       list.forEach(s=>{
         const v=val(t,s),b=h("button","chip "+v,W?"Sector "+s.n:s.n);
         b.title=vn+" Sector "+s.n+" · "+ha(s.a)+" ha · "+(LB[v]||"Não se aplica");
-        b.onclick=()=>{try{setCell(t,s,(W?{p:"f"}:NEXT)[val(t,s)]);render()}catch(e){err(e)}};
+        b.onclick=()=>{setCell(t,s,(W?{p:"f"}:NEXT)[val(t,s)]);render()};
         ch.append(b)});
       row.append(hd,ch);c.append(row)}
     if(!W){
       const act=h("div","act"),del=h("button","ghost","Apagar tarefa");
-      del.onclick=()=>{if(!confirm("Apagar a tarefa “"+t.name+"”?"))return;
-        tasks=tasks.filter(x=>x!==t);
-        if(db){Object.keys(cells).filter(k=>cells[k].t==t.id).forEach(k=>{delete cells[k];db.doc("cells/"+k).delete().catch(()=>{})});db.doc("tasks/"+t.id).delete().catch(err)}else local();
-        render()};
+      del.onclick=async()=>{if(!confirm("Apagar a tarefa “"+t.name+"”?"))return;
+        tasks=tasks.filter(x=>x!==t);render();
+        const r=await sb.from("tarefas").delete().eq("id",t.id);if(r.error){err(r.error);load()}};
       act.append(del);c.append(act)}
     g.append(c)}
-  if(W&&!g.children.length)g.append(h("div","empty","Nada por fazer neste momento 🎉"));
+  if(W&&!g.children.length)g.append(h("div","empty",sb?"Nada por fazer neste momento 🎉":"Falta configurar o Supabase (veja as instruções)."));
   else if(!tasks.length)g.append(h("div","empty","Ainda sem tarefas. Adicione a primeira acima."));
   const pc=N?Math.round(F/N*100):0;$("#gp").textContent=pc+"%";$("#ring").style.setProperty("--p",pc+"%");
 }
-$("#ft").onsubmit=e=>{e.preventDefault();const n=$("#nt").value.trim();if(!n)return;const t={id:"t"+Date.now().toString(36),name:n,order:Date.now(),s:{}};tasks.push(t);$("#nt").value="";render();if(db)db.doc("tasks/"+t.id).set({name:t.name,order:t.order}).catch(err);else local()};
-(async()=>{
-  try{db=await window.claude.use("db")}catch(e){db=null}
-  try{user=await window.claude.use("user");if(user){const m=await user.me();uid=m.id;myName=m.name||""}}catch(e){}
-  if(db){
-    $("#mode").textContent="● sincronizado com a equipa";
-    db.collection("tasks").onSnapshot(sn=>{tasks=sn.docs.map(d=>{const x=d.data()||{};return{id:d.id,name:String(x.name||""),order:x.order||0,s:{}}}).sort((a,b)=>a.order-b.order);render()},err);
-    db.collection("pessoas").onSnapshot(sn=>{pessoas={};sn.docs.forEach(d=>{const x=d.data();if(x)pessoas[d.id]=x.nome});if(uid&&!myName&&!pessoas[uid]&&!asked){asked=1;$("#nm").hidden=false;$("#ni").focus()}renderHist()},()=>{});
-    db.collection("cells").onSnapshot(sn=>{cells={};sn.docs.forEach(d=>{const x=d.data();if(x)cells[d.id]=x});render()},err);
-  }else{
-    $("#mode").textContent="guardado só neste dispositivo";
-    try{tasks=(JSON.parse(localStorage.getItem(LS)||"{}").tasks)||[]}catch(e){}
-    render();
-  }
-})();
-function applyMode(){if(!W)startHist();document.body.classList.toggle("w2",W);$("h1").textContent=W?"Tarefas por fazer":"Progresso das vinhas";$(".sub").textContent=W?"Toque num sector quando a tarefa estiver feita.":"Toque num sector para mudar o estado: vazio → pendente → feito";render()}
-let tp=0,tt;
+$("#ft").onsubmit=async e=>{e.preventDefault();const n=$("#nt").value.trim();if(!n||!sb)return;
+  const t={id:"t"+Date.now().toString(36),name:n,order:Date.now()};tasks.push(t);$("#nt").value="";render();
+  const r=await sb.from("tarefas").insert({id:t.id,nome:t.name,ordem:t.order});if(r.error){err(r.error);load()}};
+function applyMode(){document.body.classList.toggle("w2",W);$("h1").textContent=W?"Tarefas por fazer":"Progresso das vinhas";$(".sub").textContent=W?"Toque num sector quando a tarefa estiver feita.":"Toque num sector para mudar o estado: vazio → pendente → feito";render();if(!W&&sb)loadHist()}
 $("#ring").onclick=()=>{tp++;clearTimeout(tt);tt=setTimeout(()=>tp=0,2500);if(tp<5)return;tp=0;if(!W){W=true;applyMode();return}$("#pin").hidden=false;$("#pi").value="";$("#pi").focus()};
-$("#fn").onsubmit=e=>{e.preventDefault();const n=$("#ni").value.trim();if(!n||!uid)return;db.doc("pessoas/"+uid).set({nome:n}).catch(err);$("#nm").hidden=true};
 $("#pin").onclick=e=>{if(e.target.id=="pin")e.target.hidden=true};
 $("#fp").onsubmit=e=>{e.preventDefault();if($("#pi").value==="1989"){W=false;applyMode()}else toast("PIN errado");$("#pi").value="";$("#pin").hidden=true};
-applyMode();
+$("#fn").onsubmit=e=>{e.preventDefault();const n=$("#ni").value.trim();if(!n)return;try{localStorage.setItem("vinha-nome",n)}catch(x){}$("#nm").hidden=true};
+if(!nome()){$("#nm").hidden=false}
+if(window.supabase&&!SUPABASE_URL.startsWith("COLE")){
+  sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+  sb.channel("vinha").on("postgres_changes",{event:"*",schema:"public"},sched).subscribe();
+  setInterval(()=>{if(!pend)load()},60000);
+  load();
+}
+setMode();applyMode();
 </script>
 </body>
 </html>
